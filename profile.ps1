@@ -8355,6 +8355,12 @@ function global:Get-ProfileAliasDefinition {
         }
         [pscustomobject]@{
             Category    = 'Utilities'
+            Alias       = 'code83'
+            Command     = 'C:\VSCode-win32-x64-1.83.1\bin\code.cmd'
+            Description = 'Launch VS Code 1.83.1 for legacy StEPS Remote-SSH'
+        }
+        [pscustomobject]@{
+            Category    = 'Utilities'
             Alias       = 'path'
             Command     = 'Get-PathEntry'
             Description = 'Display PATH entries one per line'
