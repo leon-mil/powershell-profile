@@ -8400,11 +8400,13 @@ function global:Get-ProfileAliasDefinition {
             Command     = 'Open-CurrentDirectoryInCode'
             Description = 'Open the current directory in Visual Studio Code'
         }
-        [pscustomobject]@{
-            Category    = 'Utilities'
-            Alias       = 'code83'
-            Command     = 'C:\VSCode-win32-x64-1.83.1\bin\code.cmd'
-            Description = 'Launch VS Code 1.83.1 for legacy StEPS Remote-SSH'
+        if (Test-Path -LiteralPath 'C:\VSCode-win32-x64-1.83.1\bin\code.cmd' -PathType Leaf) {
+            [pscustomobject]@{
+                Category    = 'Utilities'
+                Alias       = 'code83'
+                Command     = 'C:\VSCode-win32-x64-1.83.1\bin\code.cmd'
+                Description = 'Launch VS Code 1.83.1 for legacy StEPS Remote-SSH'
+            }
         }
         [pscustomobject]@{
             Category    = 'Utilities'
