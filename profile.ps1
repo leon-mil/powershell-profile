@@ -3488,7 +3488,7 @@ function global:Send-CprsDeploymentEmail {
 function global:Deploy-CprsTestClient {
     <#
     .SYNOPSIS
-        Safely builds and deploys the CPRS client to V:\TEST\EXE.
+        Safely builds and deploys the CPRS client to an approved TEST location.
 
     .DESCRIPTION
         Stages and verifies all files before replacing TEST. Archives the
@@ -3496,6 +3496,11 @@ function global:Deploy-CprsTestClient {
         An SMB file lock prevents concurrent runs of this deployment function.
         Failed interactive runs return Status=FAILED without an exception trace.
         Automation should use -ThrowOnFailure or inspect the returned Status.
+
+    .PARAMETER TestRoot
+        Approved TEST deployment root.
+        Defaults to V:\TEST\EXE for backward compatibility.
+        ECON065APP deployment requires -Folder 'CPRS-Migration'.
 
     .PARAMETER TestMode
         Requires -Folder. Sends success email only to leon.mil@census.gov.
@@ -3510,6 +3515,7 @@ function global:Deploy-CprsTestClient {
         [switch]$TestMode,
         [ValidateNotNullOrEmpty()]
         [string]$Folder,
+        [string]$TestRoot = 'V:\TEST\EXE',
         [Parameter(Mandatory)]
         [ValidateNotNullOrEmpty()]
         [string]$Message,
@@ -3520,9 +3526,46 @@ function global:Deploy-CprsTestClient {
 
     $source = 'C:\Development-CPRS\Cprs\UI\bin\Release'
     $repository = 'C:\Development-CPRS\Cprs'
-    $root = 'V:\TEST\EXE'
-    $builds = Join-Path $root 'Builds'
-    $lockPath = Join-Path $root '_CPRS_TEST_DEPLOY.lock'
+
+    $root = $TestRoot
+
+    $approvedRoots = @(
+        'V:\TEST\EXE'
+        '\\econ065app.boc.ad.census.gov\CPRS\TEST\EXE'
+    )
+
+    $blockedReason = $null
+
+    if ($root -notin $approvedRoots) {
+        $blockedReason = "Unapproved TEST deployment root: $root"
+    }
+    elseif ($root -ne 'V:\TEST\EXE' -and $Folder -ne 'CPRS-Migration') {
+        $blockedReason = "ECON065APP deployment requires -Folder 'CPRS-Migration'."
+    }
+
+    if ($blockedReason) {
+        Write-Host "[BLOCKED] $blockedReason" -ForegroundColor Red
+        Write-Host "No deployment was performed."
+
+        if ($ThrowOnFailure) {
+            throw $blockedReason
+        }
+
+        return [pscustomobject]@{
+            Application       = 'CPRS'
+            Environment       = 'TEST'
+            Status            = 'FAILED'
+            Destination       = $null
+            Error             = $blockedReason
+            RollbackSucceeded = $false
+            RecoveryArchive   = $null
+            RecoveryStage     = $null
+            TestMode          = [bool]$TestMode
+        }
+    }
+
+    $builds = $null
+    $lockPath = $null
     $start = Get-Date
     $lockStream = $null
     $destination = $null
@@ -3591,11 +3634,11 @@ function global:Deploy-CprsTestClient {
         }
         $entries.Sort([System.StringComparer]::OrdinalIgnoreCase)
         [pscustomobject]@{
-            Files = $fileCount
-            Bytes = $byteCount
-            SizeMB = [math]::Round($byteCount / 1MB, 2)
-            Version = $version
-            SHA256 = $exeHash
+            Files    = $fileCount
+            Bytes    = $byteCount
+            SizeMB   = [math]::Round($byteCount / 1MB, 2)
+            Version  = $version
+            SHA256   = $exeHash
             Manifest = [string]::Join("`n", $entries)
         }
     }
@@ -3636,9 +3679,13 @@ function global:Deploy-CprsTestClient {
     }
 
     try {
-        if (-not (Test-Path -LiteralPath $root -PathType Container)) {
+        if (-not (Test-Path -LiteralPath $root -PathType Container -ErrorAction Stop)) {
             throw "TEST root is unavailable: $root"
         }
+
+        $builds = Join-Path $root 'Builds' -ErrorAction Stop
+        $lockPath = Join-Path $root '_CPRS_TEST_DEPLOY.lock' -ErrorAction Stop
+
         $custom = -not [string]::IsNullOrWhiteSpace($Folder)
         if ($custom) {
             $Folder = $Folder.Trim()
@@ -3716,7 +3763,7 @@ function global:Deploy-CprsTestClient {
         }
         $sourceItems = @(
             Get-ChildItem -LiteralPath $source -Force -ErrorAction Stop |
-                Where-Object { $_.Name -ne 'Cprs.application' }
+            Where-Object { $_.Name -ne 'Cprs.application' }
         )
         if ($sourceItems.Count -eq 0) {
             throw 'Release directory contains no deployable items.'
@@ -3878,15 +3925,15 @@ function global:Deploy-CprsTestClient {
             throw $failure
         }
         return [pscustomobject]@{
-            Application = 'CPRS'
-            Environment = 'TEST'
-            Status = 'FAILED'
-            Destination = $destination
-            Error = $reason
+            Application       = 'CPRS'
+            Environment       = 'TEST'
+            Status            = 'FAILED'
+            Destination       = $destination
+            Error             = $reason
             RollbackSucceeded = $rollbackSucceeded
-            RecoveryArchive = if ($archive -and (Test-Path -LiteralPath $archive)) { $archive } else { $null }
-            RecoveryStage = if ($preserveStage -and $stage -and (Test-Path -LiteralPath $stage)) { $stage } else { $null }
-            TestMode = [bool]$TestMode
+            RecoveryArchive   = if ($archive -and (Test-Path -LiteralPath $archive)) { $archive } else { $null }
+            RecoveryStage     = if ($preserveStage -and $stage -and (Test-Path -LiteralPath $stage)) { $stage } else { $null }
+            TestMode          = [bool]$TestMode
         }
     }
     finally {
@@ -3916,24 +3963,24 @@ function global:Deploy-CprsTestClient {
     }
 
     $statistics = [pscustomobject]@{
-        DeploymentRoute = 'LOCAL -> TEST'
+        DeploymentRoute   = 'LOCAL -> TEST'
         SourceEnvironment = 'LOCAL'
         TargetEnvironment = if ($custom) { "TEST/$Folder" } else { 'TEST' }
-        Status = 'SUCCESS'
+        Status            = 'SUCCESS'
         DeploymentMessage = $Message
-        Version = $deployed.Version
-        Build = if ($SkipBuild) { 'SKIPPED - existing Release build used' } else { 'Release build completed' }
-        GitBranch = $branch
-        GitCommit = $commit
-        FilesDeployed = $deployed.Files
-        DeploymentSizeMB = $deployed.SizeMB
-        Started = $start.ToString('MM/dd/yyyy hh:mm:ss tt')
-        Completed = $end.ToString('MM/dd/yyyy hh:mm:ss tt')
-        Duration = '{0:00}:{1:00}:{2:00}' -f [math]::Floor($elapsed.TotalHours), $elapsed.Minutes, $elapsed.Seconds
-        Source = $source
-        Destination = $destination
-        ArchiveRoot = $builds
-        ArchivedTo = if ($archiveMoved) { $archive } else { 'No previous destination existed' }
+        Version           = $deployed.Version
+        Build             = if ($SkipBuild) { 'SKIPPED - existing Release build used' } else { 'Release build completed' }
+        GitBranch         = $branch
+        GitCommit         = $commit
+        FilesDeployed     = $deployed.Files
+        DeploymentSizeMB  = $deployed.SizeMB
+        Started           = $start.ToString('MM/dd/yyyy hh:mm:ss tt')
+        Completed         = $end.ToString('MM/dd/yyyy hh:mm:ss tt')
+        Duration          = '{0:00}:{1:00}:{2:00}' -f [math]::Floor($elapsed.TotalHours), $elapsed.Minutes, $elapsed.Seconds
+        Source            = $source
+        Destination       = $destination
+        ArchiveRoot       = $builds
+        ArchivedTo        = if ($archiveMoved) { $archive } else { 'No previous destination existed' }
     }
 
     try {
@@ -3956,20 +4003,20 @@ function global:Deploy-CprsTestClient {
     Write-Host "Archived    : $(if ($archiveMoved) { $archive } else { 'NONE' })"
 
     [pscustomobject]@{
-        Application = 'CPRS'
-        Environment = 'TEST'
-        Version = $deployed.Version
-        SHA256 = $deployed.SHA256
-        Source = $source
-        Destination = $destination
-        ArchivedTo = if ($archiveMoved) { $archive } else { $null }
-        BuildSkipped = [bool]$SkipBuild
-        CustomFolder = if ($custom) { $Folder } else { $null }
-        TestMode = [bool]$TestMode
-        Transactional = $true
+        Application     = 'CPRS'
+        Environment     = 'TEST'
+        Version         = $deployed.Version
+        SHA256          = $deployed.SHA256
+        Source          = $source
+        Destination     = $destination
+        ArchivedTo      = if ($archiveMoved) { $archive } else { $null }
+        BuildSkipped    = [bool]$SkipBuild
+        CustomFolder    = if ($custom) { $Folder } else { $null }
+        TestMode        = [bool]$TestMode
+        Transactional   = $true
         RollbackEnabled = $true
-        DeploymentTime = $end
-        Status = 'SUCCESS'
+        DeploymentTime  = $end
+        Status          = 'SUCCESS'
     }
 }
 
